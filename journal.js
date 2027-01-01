@@ -11,14 +11,15 @@ const Days = {
 };
 
 const Journal = (() => {
-  const GROUPS = ['Travel', 'Food and drink', 'Medicines and drugs', 'Body', 'Day', 'Hormonal'];
+  const GROUPS = ['Travel', 'Food and drink', 'Medicines and drugs', 'Body', 'Day', 'Hormonal', 'Type of stress'], STRESS = 6; // drawn under the stress score
   const BUILT_IN = [
     ['travel', 'Travelled', 0], ['jetlag', 'Jet lag', 0], ['newbed', 'Different bed', 0],
     ['alcohol', 'Alcohol', 1], ['caffeine', 'Late caffeine', 1], ['latemeal', 'Late meal', 1], ['heavymeal', 'Heavy meal', 1], ['fasting', 'Fasting', 1],
     ['meds', 'Medication', 2], ['supplements', 'Supplements', 2], ['sleepaid', 'Sleep aid', 2], ['cannabis', 'Cannabis', 2], ['nicotine', 'Nicotine', 2], ['drugs', 'Other drugs', 2],
     ['sick', 'Sick', 3], ['pain', 'Pain', 3], ['workout', 'Hard workout', 3], ['sex', 'Sex', 3],
     ['bigday', 'Stressful event', 4], ['screens', 'Late screens', 4], ['nap', 'Nap', 4],
-    ['period', 'Period', 5], ['cramps', 'Cramps', 5], ['hotflush', 'Hot flushes', 5], ['nightsweats', 'Night sweats', 5], ['spotting', 'Spotting', 5], ['bloating', 'Bloating', 5], ['tender', 'Tender breasts', 5], ['moodswings', 'Mood swings', 5]
+    ['period', 'Period', 5], ['cramps', 'Cramps', 5], ['hotflush', 'Hot flushes', 5], ['nightsweats', 'Night sweats', 5], ['spotting', 'Spotting', 5], ['bloating', 'Bloating', 5], ['tender', 'Tender breasts', 5], ['moodswings', 'Mood swings', 5],
+    ['workstress', 'Work stress', STRESS], ['anxiety', 'Anxiety', STRESS], ['restless', 'Restlessness', STRESS]
   ].map(([id, name, group]) => ({id, name, group}));
   const SCALES = {
     feel: ['How did last night’s sleep feel?', 'Awful', 'Great'],
@@ -51,13 +52,14 @@ const Journal = (() => {
     $('jday').textContent = Days.name(day);
     $('jnext').disabled = day >= today;
     $('jhint').hidden = !(day === today && empty(days.get(before)));
-    $('scales').innerHTML = Object.entries(SCALES).map(([k, [q, lo, hi]]) =>
-      `<fieldset><legend>${q}</legend><div class="five">${[1, 2, 3, 4, 5].map(n =>
-        `<button data-scale="${k}" data-n="${n}" aria-pressed="${r[k] === n}" aria-label="${n} of 5">${n}</button>`).join('')}</div><div class="ends"><span>${lo}</span><span>${hi}</span></div></fieldset>`).join('');
-    $('groups').innerHTML = GROUPS.map((g, i) => `<h3>${g}</h3><div class="chips">${trackers().filter(t => t.group === i).map(t =>
+    const chips = i => `<div class="chips">${trackers().filter(t => t.group === i).map(t =>
       `<button data-item="${esc(t.id)}" aria-pressed="${t.id in r.items}">${esc(t.name)}</button>`).join('')}</div>` +
       trackers().filter(t => t.group === i && t.id in r.items).map(t =>
-        `<label class="detail"><span>${esc(t.name)}</span><input data-detail="${esc(t.id)}" maxlength="120" placeholder="Amount, time or name" value="${esc(r.items[t.id])}"></label>`).join('')).join('');
+        `<label class="detail"><span>${esc(t.name)}</span><input data-detail="${esc(t.id)}" maxlength="120" placeholder="Amount, time or name" value="${esc(r.items[t.id])}"></label>`).join('');
+    $('scales').innerHTML = Object.entries(SCALES).map(([k, [q, lo, hi]]) =>
+      `<fieldset><legend>${q}</legend><div class="five">${[1, 2, 3, 4, 5].map(n =>
+        `<button data-scale="${k}" data-n="${n}" aria-pressed="${r[k] === n}" aria-label="${n} of 5">${n}</button>`).join('')}</div><div class="ends"><span>${lo}</span><span>${hi}</span></div>${k === 'stress' ? `<div class="kind" role="group" aria-label="Type of stress"><p>What kind?</p>${chips(STRESS)}</div>` : ''}</fieldset>`).join('');
+    $('groups').innerHTML = GROUPS.map((g, i) => i === STRESS ? '' : `<h3>${g}</h3>` + chips(i)).join('');
     if ($('note') !== document.activeElement) $('note').value = r.note || '';
     $('own').innerHTML = own.map(t => `<li><span>${esc(t.name)}</span><button data-drop="${esc(t.id)}" class="quiet">Remove</button></li>`).join('');
   }
@@ -84,7 +86,7 @@ const Journal = (() => {
     draw();
     (scale ? document.querySelector(`[data-scale="${scale}"][data-n="${n}"]`) : item ? document.querySelector(`[data-item="${CSS.escape(item)}"]`) : null)?.focus();
   });
-  $('groups').addEventListener('input', e => {
+  $('journal').addEventListener('input', e => {
     const id = e.target.dataset.detail;
     if (id) change(r => { r.items[id] = e.target.value; });
   });
