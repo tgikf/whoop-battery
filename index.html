@@ -9,9 +9,9 @@ body{margin:0;background:#101312;color:#f3f5f2;color-scheme:dark;font:17px/1.5 s
 main{max-width:440px;margin:auto;display:flex;flex-direction:column;gap:20px;
  padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
 h1{font-size:20px;margin:0}
-#cell{position:relative;height:clamp(220px,40vh,380px);border-radius:36px;background:#222826;overflow:hidden;display:grid;place-items:center}
+#cell{position:relative;height:clamp(260px,48vh,440px);border-radius:36px;background:#222826;overflow:hidden;display:grid;place-items:center}
 #fill{position:absolute;inset:auto 0 0;height:0;background:var(--c,#2c7a58);transition:height .7s,background .3s}
-#pct{position:relative;font-size:clamp(88px,30vw,136px);font-weight:700;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+#pct{position:relative;font-size:clamp(96px,33vw,150px);font-weight:700;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 .stale #fill{opacity:.45}
 #info p{margin:0}#left{font-weight:600;font-size:19px}#status{color:#c3cac5}
 .row{display:flex;gap:10px}.row button{flex:1}
@@ -31,7 +31,6 @@ h2{font-size:19px;margin:0}
 #stages i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
 #asleep{font-size:34px;font-weight:700;margin:6px 0 0;line-height:1.15}#smsg{margin:12px 0;color:#c3cac5;font-size:16px}
 #old{display:grid;gap:10px;margin-bottom:10px}#old button,#sync{width:100%}.danger{background:#5a2825;color:#fff}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:6px 0;border-bottom:1px solid #2f3835}td+td{text-align:right}
 button{min-height:56px;border:0;border-radius:18px;font:600 18px system-ui,sans-serif;background:#f3f5f2;color:#101312;cursor:pointer}
 button:disabled{opacity:.5}
 button:focus-visible,summary:focus-visible,.chart:focus-visible{outline:3px solid #7fd6ae;outline-offset:3px}
@@ -47,10 +46,6 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 <div class="row"><button id="go">Connect</button><button id="off" class="quiet" hidden>Disconnect</button></div>
 <button id="all">Can't see it? Show all devices</button>
 <section>
-<div class="head"><h2>Battery history</h2><div class="seg" id="bseg"></div></div>
-<p class="read" id="bread"></p><div class="chart" id="bchart" tabindex="0" role="img"></div>
-</section>
-<section>
 <div class="head"><h2>Sleep</h2><div class="seg" id="nav" hidden><button id="prev" aria-label="Previous night">Earlier</button><button id="next" aria-label="Next night">Later</button></div></div>
 <div id="night" hidden><p id="asleep"></p><p class="read" id="sread"></p>
 <div class="chart" id="schart" role="img" style="height:150px"></div><dl id="stages"></dl></div>
@@ -65,14 +60,14 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 <p id="hrmsg" role="status">Records while this page is open. Live heart rate uses more strap battery, so avoid leaving it on overnight.</p>
 <button id="hr" class="quiet" style="margin-top:14px">Start live heart rate</button>
 </section>
-<details id="saved"><summary>Saved readings</summary><table><tbody id="rows"></tbody></table>
-<p>History is kept only in this browser. Sleep stages use rules from <a href="https://github.com/adidshaft/atria" style="color:inherit">Atria</a> (MIT).</p><button id="clear" class="quiet" style="width:100%">Clear history</button></details>
+<details id="saved"><summary>Saved data</summary><p id="kept"></p>
+<p>Everything stays in this browser on this phone. Sleep stages use rules from <a href="https://github.com/adidshaft/atria" style="color:inherit">Atria</a> (MIT).</p><button id="clear" class="quiet" style="width:100%">Clear history</button></details>
 <details><summary>WHOOP not showing up?</summary><ul>
 <li>Your WHOOP may be hidden while it is connected to the WHOOP app. Force-stop the app, or turn off Bluetooth on any other phone it is paired with.</li>
 <li>Turn on Heart Rate Broadcast in the WHOOP app's device settings, then try again.</li>
 <li>Check that Bluetooth is on and the browser is allowed to use nearby devices.</li>
 </ul></details>
-</main><script src="sleep.js?v=4"></script><script>
+</main><script src="sleep.js?v=5"></script><script>
 {
 const $ = id => document.getElementById(id);
 // WHOOP's own services (4.0, then 5.0), used only to recognise the strap in the picker.
@@ -92,25 +87,43 @@ function span(ms) {
   return h < 48 ? h + (h === 1 ? ' hour' : ' hours') : Math.floor(h / 24) + ' days' + (h % 24 ? ' ' + h % 24 + ' h' : '');
 }
 
-/* Saved history. bat: [time, percent]. hr: [minute, sum, count, min, max]. */
-function load(key) {
-  try {
-    const a = JSON.parse(localStorage.getItem(key));
-    return Array.isArray(a) ? a.filter(r => Array.isArray(r) && r.every(Number.isFinite)) : [];
-  } catch { return []; }
-}
 function save(key, rows) { try { localStorage.setItem(key, JSON.stringify(rows)); } catch {} }
-let bat = load('whoop.battery'), hr = load('whoop.hr');
+function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
+const reading = a => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite);
+
+/* Battery: only the latest reading, and the first one since the last charge for the
+   time-left estimate. Each is [time, percent]. */
+let bat = load('whoop.bat');
+const oldBat = load('whoop.battery'); // earlier versions kept a list
+if (!bat && Array.isArray(oldBat) && oldBat.length && oldBat.every(reading)) {
+  let i = oldBat.length - 1;
+  while (i && oldBat[i - 1][1] >= oldBat[i][1]) i--;
+  bat = {last: oldBat.at(-1), from: oldBat[i]};
+  save('whoop.bat', bat);
+}
+try { localStorage.removeItem('whoop.battery'); } catch {}
+if (!reading(bat?.last) || !reading(bat?.from)) bat = null;
+
+/* Heart rate lives in IndexedDB. hr is the last 30 days in memory, oldest first. */
+let hr = [];
+const noStore = () => { $('hrmsg').textContent = 'This browser is not saving heart rate history. Check its storage or private browsing settings.'; };
+async function loadHr() {
+  hr = await Sleep.store.loadHr(Date.now() - 30 * DAY);
+  drawHr();
+  await countSaved();
+}
+async function countSaved() {
+  const n = await Sleep.store.countHr();
+  $('kept').textContent = n ? 'Heart rate: ' + span(n * 6e4) + ' recorded in total. Sleep: ' + nights.length + (nights.length === 1 ? ' night.' : ' nights.') : 'No heart rate or sleep saved yet.';
+}
+const saveMinute = () => { if (hr.length) Sleep.store.saveHr([{...hr.at(-1)}]).catch(noStore); };
 
 function show(value) {
-  const level = value.getUint8(0), now = Date.now(), last = bat.at(-1);
+  const level = value.getUint8(0), now = Date.now();
   if (level > 100) return;
-  // Keep every change, plus one point each 15 minutes while it holds steady.
-  if (!last || last[1] !== level || now - last[0] >= 9e5) {
-    bat.push([now, level]);
-    bat = bat.filter(r => r[0] > now - 90 * DAY).slice(-5000);
-    save('whoop.battery', bat);
-  }
+  // A rise means it was charged, so the estimate starts over.
+  bat = {last: [now, level], from: bat && level <= bat.last[1] ? bat.from : [now, level]};
+  save('whoop.bat', bat);
   paint(level, false);
   say('Connected. Updated at ' + clock(now) + '.');
 }
@@ -121,30 +134,20 @@ function paint(level, stale) {
   $('fill').style.setProperty('--c', level <= 15 ? '#b83a34' : level <= 30 ? '#94681a' : '#2c7a58');
   $('cell').classList.toggle('stale', stale);
   $('left').textContent = estimate();
-  drawBattery();
-  $('rows').replaceChildren(...bat.slice(-20).reverse().map(([t, l]) => {
-    const tr = document.createElement('tr');
-    tr.insertCell().textContent = stamp(t);
-    tr.insertCell().textContent = l + '%';
-    return tr;
-  }));
 }
 
-// Time left, from the steady drop since the last charge (up to 3 days back).
+// Time left, from the steady drop since the last charge.
 function estimate() {
-  const end = bat.at(-1);
-  if (!end) return '';
-  let i = bat.length - 1;
-  while (i && bat[i - 1][1] >= bat[i][1] && end[0] - bat[i - 1][0] < 3 * DAY) i--;
-  const drop = bat[i][1] - end[1], time = end[0] - bat[i][0];
+  if (!bat) return '';
+  const drop = bat.from[1] - bat.last[1], time = bat.last[0] - bat.from[0];
   if (drop < 3 || time < 2 * HOUR) return '';
-  const left = end[1] * time / drop - (Date.now() - end[0]);
+  const left = bat.last[1] * time / drop - (Date.now() - bat.last[0]);
   return left > 0 ? 'About ' + span(left) + ' left' : 'Probably empty by now';
 }
 
 function lost() {
   stopHr(wantHr ? 'Heart rate paused. It resumes when you reconnect.' : undefined);
-  const last = bat.at(-1);
+  const last = bat?.last;
   paint(last?.[1], !last || Date.now() - last[0] > 18e5);
   buttons();
   endSync?.('lost');
@@ -232,35 +235,33 @@ function segments(id, names, start, redraw) {
   return {get: () => current, set: name => [...$(id).children].find(b => b.textContent === name).click()};
 }
 
-const batteryChart = chart('bchart', 'bread'), hrChart = chart('hchart', 'hread');
-const bRange = segments('bseg', ['24 h', '7 d', '30 d'], '7 d', () => drawBattery());
-const hRange = segments('hseg', ['5 min', '24 h', '7 d'], '24 h', () => drawHr());
+const hrChart = chart('hchart', 'hread');
+const hRange = segments('hseg', ['5 min', '24 h', '7 d', '30 d'], '24 h', () => drawHr());
 
-function drawBattery() {
-  const [len, a, b] = RANGES[bRange.get()], to = Date.now(), from = to - len;
-  const first = bat.findIndex(p => p[0] >= from);
-  batteryChart({
-    name: 'Battery level over time', from, to, lo: 0, hi: 100, unit: '%', gap: Infinity, color: '#4fb98a', ticks: [a, b],
-    pts: first < 0 ? [] : bat.slice(Math.max(0, first - 1)), // one earlier point, so the line enters from the left
-    label: p => p[1] + '% at ' + stamp(p[0]),
-    note: seen => seen.length > 1 ? 'Touch the chart to see a reading.'
-      : seen.length ? 'One reading so far. Each check adds to the chart.' : 'No readings in this period.'
-  });
+function averages(list, step) {
+  const out = [];
+  for (const m of list) {
+    const t = Math.floor(m.t / step) * step, last = out.at(-1);
+    if (last?.[0] === t) { last[2] += m.sum; last[3] += m.n; } else out.push([t, 0, m.sum, m.n]);
+  }
+  for (const p of out) p[1] = p[2] / p[3];
+  return out;
 }
 
 function drawHr() {
   const name = hRange.get(), [len, a, b] = RANGES[name], to = Date.now(), from = to - len, isLive = name === '5 min';
-  const pts = (isLive ? live : hr.map(r => [r[0], r[1] / r[2]])).filter(p => p[0] >= from);
+  const step = {'7 d': 6e5, '30 d': 36e5}[name] || 6e4; // longer ranges show 10-minute and hourly averages
+  const pts = isLive ? live.filter(p => p[0] >= from) : averages(hr.filter(m => m.t >= from), step);
   const v = pts.map(p => p[1]);
   const lo = v.length ? Math.floor((Math.min(...v) - 5) / 10) * 10 : 40;
   const hi = v.length ? Math.max(lo + 40, Math.ceil((Math.max(...v) + 5) / 20) * 20) : 120;
   hrChart({
-    name: 'Heart rate over time', from, to, lo, hi, unit: '', gap: isLive ? 1e4 : 15e4, color: '#ef7a6d', ticks: [a, b], pts,
-    label: p => Math.round(p[1]) + ' bpm at ' + stamp(p[0]),
+    name: 'Heart rate over time', from, to, lo, hi, unit: '', gap: isLive ? 1e4 : step * 2.5, color: '#ef7a6d', ticks: [a, b], pts,
+    label: p => Math.round(p[1]) + (isLive ? ' bpm at ' : ' bpm average at ') + stamp(p[0]),
     note: seen => seen.length ? 'Touch the chart to see a reading.' : 'No heart rate recorded in this period.'
   });
-  const day = hr.filter(r => r[0] >= to - DAY);
-  $('range').textContent = day.length ? Math.min(...day.map(r => r[3])) + '–' + Math.max(...day.map(r => r[4])) : '–';
+  const day = hr.filter(m => m.t >= to - DAY);
+  $('range').textContent = day.length ? Math.min(...day.map(m => m.lo)) + '–' + Math.max(...day.map(m => m.hi)) : '–';
 }
 
 /* Live heart rate, from the standard Bluetooth heart rate service. */
@@ -282,13 +283,14 @@ function onHr(e) {
   live = live.filter(p => p[0] > now - 3e5);
 
   const minute = Math.floor(now / 6e4) * 6e4, last = hr.at(-1);
-  if (last?.[0] === minute) {
-    last[1] += bpm; last[2]++; last[3] = Math.min(last[3], bpm); last[4] = Math.max(last[4], bpm);
+  if (last?.t === minute) {
+    last.sum += bpm; last.n++; last.lo = Math.min(last.lo, bpm); last.hi = Math.max(last.hi, bpm);
+    if (last.n % 10 === 0) saveMinute();
   } else {
-    hr.push([minute, bpm, 1, bpm, bpm]);
-    hr = hr.filter(r => r[0] > now - 7 * DAY);
+    saveMinute(); // the finished minute
+    hr.push({t: minute, sum: bpm, n: 1, lo: bpm, hi: bpm});
+    hr = hr.filter(m => m.t > now - 30 * DAY);
   }
-  if (hr.at(-1)[2] % 10 === 1) save('whoop.hr', hr);
 
   $('bpm').textContent = bpm;
   $('hrv').textContent = rmssd(beats.map(b => b[1]));
@@ -340,7 +342,7 @@ function stopHr(message) {
   if (c) {
     c.removeEventListener('characteristicvaluechanged', onHr);
     if (device?.gatt.connected) c.stopNotifications().catch(() => {});
-    save('whoop.hr', hr);
+    saveMinute();
   }
   beats = [];
   $('bpm').textContent = $('hrv').textContent = '–';
@@ -434,6 +436,7 @@ $('hr').onclick = async () => {
 
 let sure;
 $('clear').onclick = () => {
+  if (syncing) return;
   if (!sure) {
     $('clear').textContent = 'Tap again to delete all history';
     sure = setTimeout(() => { sure = 0; $('clear').textContent = 'Clear history'; }, 4000);
@@ -442,18 +445,19 @@ $('clear').onclick = () => {
   clearTimeout(sure);
   sure = 0;
   $('clear').textContent = 'Clear history';
-  const level = device?.gatt.connected ? bat.at(-1)?.[1] : undefined;
-  bat = []; hr = []; live = []; nights = [];
-  save('whoop.sleep', nights); Sleep.store.clear().catch(() => {}); drawSleep();
-  save('whoop.battery', bat); save('whoop.hr', hr);
+  const level = device?.gatt.connected ? bat?.last[1] : undefined;
+  bat = null; hr = []; live = []; nights = [];
+  save('whoop.sleep', nights); save('whoop.bat', bat);
+  Sleep.store.clear().then(loadHr).catch(noStore);
+  drawSleep();
   if (device?.gatt.connected) paint(level, false); else lost();
   drawHr();
 };
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (hr.length) save('whoop.hr', hr); }
+  if (document.hidden) { if (hrChar) saveMinute(); }
   else if (device?.gatt.connected) run();
-  else if (bat.length) lost();
+  else if (bat) lost();
 });
 
 /* Let go of the strap after a minute. A connected strap that is not being read can
@@ -465,7 +469,7 @@ function idle() {
     if (!device?.gatt.connected) return;
     if (wantHr || syncing || busy) return idle();
     device.gatt.disconnect();
-    say('Updated at ' + clock(bat.at(-1)?.[0] ?? Date.now()) + '. Disconnected so your strap keeps recording.');
+    say('Updated at ' + clock(bat?.last[0] ?? Date.now()) + '. Disconnected so your strap keeps recording.');
   }, 6e4);
 }
 
@@ -501,6 +505,7 @@ function drawSleep() {
   if (!syncing) sleepSay('Lowest steady heart rate ' + n.resting + ' bpm' + (n.hrv ? ', HRV about ' + n.hrv + ' ms' : '') +
     '. Stages are estimates from heart rate and movement, not WHOOP’s results.');
 }
+$('saved').ontoggle = () => countSaved().catch(noStore);
 $('prev').onclick = () => { shown--; drawSleep(); };
 $('next').onclick = () => { shown++; drawSleep(); };
 new ResizeObserver(() => drawSleep()).observe($('schart'));
@@ -514,6 +519,8 @@ async function restage(firstNew) {
   nights = nights.filter(n => n.end <= from).concat(Sleep.analyse(rows)).slice(-60);
   shown = nights.length - 1;
   save('whoop.sleep', nights);
+  await Sleep.store.saveHr(Sleep.minutes(rows)); // whole minutes, where a batch ended midway
+  await loadHr();
   Sleep.store.prune(Date.now() / 1e3 - 14 * 86400).catch(() => {});
 }
 
@@ -652,7 +659,7 @@ async function syncSleep() {
     lock = await navigator.wakeLock?.request('screen').catch(() => {});
     sleepSay('Downloading…');
     const result = await download(strap, stored.clock);
-    if (result.first) { sleepSay('Working out sleep stages…'); await wait(50); await restage(result.first); }
+    if (result.first) { navigator.storage?.persist?.().catch(() => {}); sleepSay('Working out sleep stages…'); await wait(50); await restage(result.first); }
     const upTo = result.newest ? ' Saved up to ' + stamp(result.newest * 1e3) + '. Sync again to carry on.' : '';
     message = {
       done: result.known ? (nights.length ? '' : 'Synced, but no sleep of 2 hours or more was found yet.') : 'Nothing new on your strap.',
@@ -691,9 +698,19 @@ $('oldskip').onclick = () => {
 drawSleep();
 
 // Show the last known level at once, then reconnect by itself where the browser allows it.
-if (bat.length) lost(); else paint(undefined, false);
+if (bat) lost(); else paint(undefined, false);
 drawHr();
 buttons();
+(async () => {
+  // Move history saved by earlier versions of this page, then drop the old copies.
+  const old = load('whoop.hr');
+  if (Array.isArray(old)) {
+    await Sleep.store.saveHr(old.filter(m => Array.isArray(m) && m.length === 5 && m.every(Number.isFinite)).map(([t, sum, n, lo, hi]) => ({t, sum, n, lo, hi})));
+    await Sleep.store.saveHr(Sleep.minutes(await Sleep.store.load(0)));
+    localStorage.removeItem('whoop.hr');
+  }
+  await loadHr();
+})().catch(noStore);
 (async () => {
   const known = await navigator.bluetooth?.getDevices?.().catch(() => []);
   const strap = known?.find(d => /whoop/i.test(d.name)) || (known?.length === 1 ? known[0] : undefined);

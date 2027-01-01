@@ -180,29 +180,62 @@ const Sleep = (() => {
     return findSleeps(rows).map(s => stageNight(rows, s.a, s.b)).filter(Boolean);
   }
 
-  /* Raw seconds live in IndexedDB, one record per downloaded batch. */
+  // Heart rate per minute: {t: minute in ms, sum, n, lo, hi}.
+  function minutes(rows) {
+    const out = new Map();
+    for (const r of rows) {
+      if (!goodHr(r)) continue;
+      const t = Math.floor(r.t / 60) * 6e4, m = out.get(t);
+      if (m) { m.sum += r.hr; m.n++; m.lo = Math.min(m.lo, r.hr); m.hi = Math.max(m.hi, r.hr); }
+      else out.set(t, {t, sum: r.hr, n: 1, lo: r.hr, hi: r.hr});
+    }
+    return [...out.values()];
+  }
+
+  /* IndexedDB "whoop". batches: raw strap seconds, one record per download batch.
+     hr: one record per minute, from live heart rate and from the strap's history. */
   let opening;
   const open = () => opening ??= new Promise((yes, no) => {
-    const q = indexedDB.open('whoop', 1);
-    q.onupgradeneeded = () => q.result.createObjectStore('batches', {keyPath: 'id'});
-    q.onsuccess = () => yes(q.result);
-    q.onerror = () => { opening = undefined; no(q.error); };
+    const q = indexedDB.open('whoop', 2), fail = e => { opening = undefined; no(e); };
+    q.onupgradeneeded = () => {
+      const has = q.result.objectStoreNames;
+      if (!has.contains('batches')) q.result.createObjectStore('batches', {keyPath: 'id'});
+      if (!has.contains('hr')) q.result.createObjectStore('hr', {keyPath: 't'});
+    };
+    q.onsuccess = () => {
+      const drop = () => { opening = undefined; };
+      q.result.onversionchange = () => { q.result.close(); drop(); };
+      q.result.onclose = drop;
+      yes(q.result);
+    };
+    q.onblocked = () => fail(new Error('Close other tabs of this page'));
+    q.onerror = () => fail(q.error);
   });
-  async function work(mode, job) {
+  async function work(names, mode, job) {
     const db = await open();
     return new Promise((yes, no) => {
-      const tx = db.transaction('batches', mode), q = job(tx.objectStore('batches'));
+      const tx = db.transaction(names, mode), q = job(n => tx.objectStore(n));
       tx.oncomplete = () => yes(q?.result);
       tx.onabort = tx.onerror = () => no(tx.error || new Error('Storage failed'));
     });
   }
+  // The same minute can arrive live and from the strap: keep whichever saw more of it.
+  const merge = (s, list) => {
+    for (const m of list) {
+      const q = s.get(m.t);
+      q.onsuccess = () => { if (!(q.result?.n > m.n)) s.put(m); };
+    }
+  };
   const store = {
-    save: rows => work('readwrite', s => s.put({id: rows[0].t, rows})),
-    load: async from => (await work('readonly', s => s.getAll(IDBKeyRange.lowerBound(from)))).flatMap(b => b.rows),
-    prune: before => work('readwrite', s => s.delete(IDBKeyRange.upperBound(before))),
-    clear: () => work('readwrite', s => s.clear())
+    save: rows => work(['batches', 'hr'], 'readwrite', s => { s('batches').put({id: rows[0].t, rows}); merge(s('hr'), minutes(rows)); }),
+    load: async from => (await work(['batches'], 'readonly', s => s('batches').getAll(IDBKeyRange.lowerBound(from)))).flatMap(b => b.rows),
+    prune: before => work(['batches'], 'readwrite', s => { s('batches').delete(IDBKeyRange.upperBound(before)); }),
+    saveHr: list => work(['hr'], 'readwrite', s => { merge(s('hr'), list); }),
+    loadHr: from => work(['hr'], 'readonly', s => s('hr').getAll(IDBKeyRange.lowerBound(from))),
+    countHr: () => work(['hr'], 'readonly', s => s('hr').count()),
+    clear: () => work(['batches', 'hr'], 'readwrite', s => { s('batches').clear(); s('hr').clear(); })
   };
 
-  return {encode, command, reader, decodeRow, analyse, store};
+  return {encode, command, reader, decodeRow, analyse, minutes, store};
 })();
 if (typeof module !== 'undefined') module.exports = Sleep;
