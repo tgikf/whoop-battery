@@ -1,4 +1,5 @@
-/* Journal: one record per local day, {day, feel, stress, mood, items: {trackerId: detail}, note}.
+/* Journal: one record per local day, {day, feel, stress, mood, items: {trackerId: detail}, note,
+   meds: [{id, name, brand, dose, time}]}.
    Patterns: lines each day's entries up with the night that followed it. */
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const Days = {
@@ -11,7 +12,7 @@ const Days = {
 };
 
 const Journal = (() => {
-  const GROUPS = ['Travel', 'Food and drink', 'Medicines and drugs', 'Body', 'Day', 'Hormonal', 'Type of stress'], STRESS = 6; // drawn under the stress score
+  const GROUPS = ['Travel', 'Food and drink', 'Medicines and drugs', 'Body', 'Day', 'Hormonal', 'Type of stress'], MEDS = 2, STRESS = 6; // drawn under the stress score
   const BUILT_IN = [
     ['travel', 'Travelled', 0], ['jetlag', 'Jet lag', 0], ['newbed', 'Different bed', 0],
     ['alcohol', 'Alcohol', 1], ['caffeine', 'Late caffeine', 1], ['latemeal', 'Late meal', 1], ['heavymeal', 'Heavy meal', 1], ['fasting', 'Fasting', 1],
@@ -28,7 +29,21 @@ const Journal = (() => {
   };
   let days = new Map(), own = [], day = Days.today(), opened = day;
   const trackers = () => [...BUILT_IN, ...own];
-  const empty = r => !r || !(r.feel || r.stress || r.mood || r.note || Object.keys(r.items).length);
+  /* Each medicine name is its own event in Patterns. One that matches a tracker by name joins it. */
+  const medKey = name => trackers().find(t => t.name.toLowerCase() === name.toLowerCase())?.id || 'med:' + name.toLowerCase();
+  const clock = t => t ? new Date(2000, 0, 1, ...t.split(':').map(Number)).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : '';
+  const medText = m => [m.brand, m.dose, clock(m.time)].filter(Boolean).join(', ');
+  function events(r) {
+    const out = {...r.items};
+    for (const m of r.meds || []) { const k = medKey(m.name); out[k] = [out[k], medText(m)].filter(Boolean).join('; '); }
+    return out;
+  }
+  function kinds() {
+    const seen = new Map(trackers().map(t => [t.id, t]));
+    for (const r of days.values()) for (const m of r.meds || []) { const id = medKey(m.name); if (!seen.has(id)) seen.set(id, {id, name: m.name}); }
+    return [...seen.values()];
+  }
+  const empty = r => !r || !(r.feel || r.stress || r.mood || r.note || r.meds?.length || Object.keys(r.items).length);
 
   async function load() {
     try {
@@ -52,14 +67,16 @@ const Journal = (() => {
     $('jday').textContent = Days.name(day);
     $('jnext').disabled = day >= today;
     $('jhint').hidden = !(day === today && empty(days.get(before)));
-    const chips = i => `<div class="chips">${trackers().filter(t => t.group === i).map(t =>
+    const meds = [...r.meds || []].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+    const chips = i => `<div class="chips">${trackers().filter(t => t.group === i && (t.id !== 'meds' || t.id in r.items)).map(t =>
       `<button data-item="${esc(t.id)}" aria-pressed="${t.id in r.items}">${esc(t.name)}</button>`).join('')}</div>` +
       trackers().filter(t => t.group === i && t.id in r.items).map(t =>
         `<label class="detail"><span>${esc(t.name)}</span><input data-detail="${esc(t.id)}" maxlength="120" placeholder="Amount, time or name" value="${esc(r.items[t.id])}"></label>`).join('');
     $('scales').innerHTML = Object.entries(SCALES).map(([k, [q, lo, hi]]) =>
       `<fieldset><legend>${q}</legend><div class="five">${[1, 2, 3, 4, 5].map(n =>
         `<button data-scale="${k}" data-n="${n}" aria-pressed="${r[k] === n}" aria-label="${n} of 5">${n}</button>`).join('')}</div><div class="ends"><span>${lo}</span><span>${hi}</span></div>${k === 'stress' ? `<div class="kind" role="group" aria-label="Type of stress"><p>What kind?</p>${chips(STRESS)}</div>` : ''}</fieldset>`).join('');
-    $('groups').innerHTML = GROUPS.map((g, i) => i === STRESS ? '' : `<h3>${g}</h3>` + chips(i)).join('');
+    $('groups').innerHTML = GROUPS.map((g, i) => i === STRESS ? '' : `<h3>${g}</h3>` + (i === MEDS ? `<ul class="meds">${meds.map(m =>
+      `<li><span><b>${esc(m.name)}</b>${esc(medText(m))}</span><button class="quiet" data-med="${esc(m.id)}" aria-label="Edit ${esc(m.name)}">Edit</button></li>`).join('')}</ul><button id="addmed" class="quiet wide">Add medication</button>` : '') + chips(i)).join('');
     if ($('note') !== document.activeElement) $('note').value = r.note || '';
     $('own').innerHTML = own.map(t => `<li><span>${esc(t.name)}</span><button data-drop="${esc(t.id)}" class="quiet">Remove</button></li>`).join('');
   }
@@ -70,13 +87,75 @@ const Journal = (() => {
     draw();
   }
 
+  /* One form for both ways in: "Log something now" always writes to today, "Add medication" to the day on screen. */
+  let editing = null, back = 0, recent = [];
+  const now = () => new Date().toTimeString().slice(0, 5);
+  function fill(m) { for (const k of ['name', 'brand', 'dose']) $('med' + k).value = m[k] || ''; }
+  function form(quick, m) {
+    back = scrollY;
+    if (quick) { opened = Days.today(); day = opened; draw(); }
+    editing = m?.id || null;
+    fill(m || {});
+    $('medtime').value = m ? m.time || '' : day === Days.today() ? now() : '';
+    $('logtitle').textContent = quick ? 'Log something now' : m ? 'Edit medication' : 'Add medication';
+    $('logday').textContent = Days.name(day);
+    $('logother').hidden = !quick;
+    $('meddrop').hidden = !m;
+    $('medmsg').textContent = '';
+    const seen = new Map();
+    for (const r of [...days.values()].sort((a, b) => b.day.localeCompare(a.day))) for (const x of r.meds || []) {
+      const k = [x.name, x.brand, x.dose].join('|').toLowerCase();
+      if (!seen.has(k)) seen.set(k, x);
+    }
+    recent = m ? [] : [...seen.values()].slice(0, 8);
+    $('medrecent').hidden = !recent.length;
+    $('medrecent').innerHTML = '<p>Used before</p><div class="chips">' + recent.map((x, i) =>
+      `<button type="button" data-recent="${i}">${esc([x.name, x.brand && '(' + x.brand + ')', x.dose].filter(Boolean).join(' '))}</button>`).join('') + '</div>';
+    $('logchips').innerHTML = trackers().filter(t => t.id !== 'meds').map(t => `<button data-now="${esc(t.id)}">${esc(t.name)}</button>`).join('');
+    $('journal').hidden = true;
+    $('log').hidden = false;
+    scrollTo(0, 0);
+  }
+  function shut() {
+    $('log').hidden = true;
+    $('journal').hidden = false;
+    draw();
+    scrollTo(0, back);
+  }
+  $('lognow').onclick = () => form(true);
+  $('logcancel').onclick = () => shut();
+  $('medrecent').onclick = e => {
+    const i = e.target.dataset.recent;
+    if (i !== undefined) { fill(recent[i]); $('medmsg').textContent = ''; }
+  };
+  $('logchips').onclick = e => {
+    const id = e.target.dataset.now;
+    if (!id) return;
+    change(r => { r.items[id] = [r.items[id], clock(now())].filter(Boolean).join(', ').slice(0, 120); });
+    shut();
+  };
+  $('medform').onsubmit = e => {
+    e.preventDefault();
+    const m = {id: editing || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), time: $('medtime').value};
+    for (const k of ['name', 'brand', 'dose']) m[k] = $('med' + k).value.trim();
+    if (!m.name) { $('medmsg').textContent = 'Add the name of the medicine.'; $('medname').focus(); return; }
+    change(r => { r.meds = [...(r.meds || []).filter(x => x.id !== m.id), m]; });
+    shut();
+  };
+  $('meddrop').onclick = () => {
+    change(r => { r.meds = r.meds.filter(x => x.id !== editing); if (!r.meds.length) delete r.meds; });
+    shut();
+  };
+
   $('jprev').onclick = () => go(Days.add(day, -1));
   $('jnext').onclick = () => go(Days.add(day, 1));
   $('jhint').onclick = () => go(Days.add(Days.today(), -1));
   $('journal').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    const {scale, n, item, drop} = b.dataset;
+    const {scale, n, item, drop, med} = b.dataset;
+    if (b.id === 'addmed') return form(false);
+    if (med) return form(false, days.get(day).meds.find(m => m.id === med));
     if (scale) change(r => { if (r[scale] === +n) delete r[scale]; else r[scale] = +n; });
     else if (item) change(r => { if (item in r.items) delete r.items[item]; else r.items[item] = ''; });
     else if (drop) {
@@ -92,7 +171,7 @@ const Journal = (() => {
   });
   $('note').oninput = () => change(r => { r.note = $('note').value; });
   $('newgroup').innerHTML = GROUPS.map((g, i) => `<option value="${i}">${g}</option>`).join('');
-  $('newgroup').value = '2';
+  $('newgroup').value = '3';
   $('newform').onsubmit = e => {
     e.preventDefault();
     const name = $('newname').value.trim();
@@ -130,6 +209,10 @@ const Journal = (() => {
         for (const k in SCALES) if (score(r[k])) out[k] = r[k];
         for (const k in r.items || {}) out.items[k] = String(r.items[k]).slice(0, 120);
         if (r.note) out.note = String(r.note);
+        const meds = (Array.isArray(r.meds) ? r.meds : []).filter(m => m && m.name).map((m, i) => ({
+          id: r.day + '-' + i, name: String(m.name).slice(0, 40), brand: String(m.brand || '').slice(0, 40), dose: String(m.dose || '').slice(0, 40),
+          time: /^([01]\d|2[0-3]):[0-5]\d$/.test(m.time) ? m.time : ''}));
+        if (meds.length) out.meds = meds;
         return out;
       });
       const mine = d.trackers.filter(t => typeof t.id === 'string' && t.name && GROUPS[t.group]).map(t => ({id: t.id, name: String(t.name).slice(0, 40), group: t.group}));
@@ -142,7 +225,7 @@ const Journal = (() => {
     } catch { $('backupmsg').textContent = 'That is not a complete backup. Nothing was changed.'; }
   };
 
-  return {load, open, days: () => days, trackers, empty};
+  return {load, open: () => { if ($('log').hidden) open(); }, shut: () => { if (!$('log').hidden) shut(); }, days: () => days, kinds, events, empty};
 })();
 
 const Patterns = (() => {
@@ -170,7 +253,7 @@ const Patterns = (() => {
       const c = map.get(r.day), eve = map.get(Days.add(r.day, -1));
       if (eve && r.feel) eve.v.feel = r.feel;
       if (!c) continue;
-      c.items = r.items; c.note = r.note; c.logged = !Journal.empty(r);
+      c.items = Journal.events(r); c.note = r.note; c.logged = !Journal.empty(r);
       if (r.stress) c.v.stress = r.stress;
       if (r.mood) c.v.mood = r.mood;
     }
@@ -198,7 +281,7 @@ const Patterns = (() => {
   // With versus without each event. Chance is judged by reshuffling the days 2,000 times.
   function compare(list, key) {
     const have = list.filter(c => c.v[key] !== undefined && c.logged);
-    const tests = Journal.trackers().map(t => [t.name, c => t.id in c.items]);
+    const tests = Journal.kinds().map(t => [t.name, c => t.id in c.items]);
     if (key !== 'stress') tests.push(['High stress (4 or 5)', c => c.v.stress >= 4, c => c.v.stress !== undefined]);
     let seed = 1;
     const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -224,7 +307,7 @@ const Patterns = (() => {
     return {out, thin};
   }
 
-  const names = c => Journal.trackers().filter(t => t.id in c.items).map(t => t.name + (c.items[t.id] ? ' (' + c.items[t.id] + ')' : ''));
+  const names = c => Journal.kinds().filter(t => t.id in c.items).map(t => t.name + (c.items[t.id] ? ' (' + c.items[t.id] + ')' : ''));
   const describe = c => {
     const v = c.v[metric], things = names(c);
     if (c.v.stress >= 4 && metric !== 'stress') things.push('high stress');
@@ -234,7 +317,7 @@ const Patterns = (() => {
   function plot(odd) {
     const box = $('pchart'), W = box.clientWidth;
     if (W < 100) return;
-    const top = 150, lane = 24, counts = Journal.trackers().map(t => ({t, n: cols.filter(c => t.id in c.items).length})).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, 8);
+    const top = 150, lane = 24, counts = Journal.kinds().map(t => ({t, n: cols.filter(c => t.id in c.items).length})).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, 8);
     const left = 92, step = (W - left - 4) / cols.length, x = i => left + (i + .5) * step, H = top + 24 + counts.length * lane;
     const have = cols.map((c, i) => [i, c.v[metric]]).filter(p => p[1] !== undefined), vals = have.map(p => p[1]);
     const scale = ['feel', 'stress', 'mood'].includes(metric);
@@ -303,6 +386,7 @@ const Patterns = (() => {
 
 /* Tabs */
 function tab(name) {
+  Journal.shut();
   for (const t of ['now', 'journal', 'patterns']) {
     $(t).hidden = t !== name;
     $('tab-' + t).setAttribute('aria-current', t === name ? 'page' : 'false');

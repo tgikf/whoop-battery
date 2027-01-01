@@ -59,3 +59,7 @@ nav button{flex:1;max-width:160px;min-height:60px;border-radius:0;background:non
 nav [aria-current=page]{color:#f3f5f2;box-shadow:inset 0 3px #f3f5f2}
 @media(prefers-reduced-motion:reduce){#fill{transition:none}}
 .kind{margin-top:12px}.kind p{margin:0 0 8px;color:#c3cac5}
+#lognow{margin-bottom:12px}.meds{list-style:none;margin:0;padding:0}.meds li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:56px}.meds span{color:#c3cac5;font-size:15px;min-width:0;overflow-wrap:anywhere}.meds b{display:block;color:#f3f5f2;font-size:17px}.meds button{min-height:44px;font-size:15px}
+#addmed{margin-bottom:10px;font-size:16px}#medform label{display:block;margin:14px 0 6px;color:#c3cac5}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two div{min-width:0}#medtime{appearance:none;min-width:0}
+#medmsg{min-height:1.5em;margin:8px 0;color:#ffb4a8}#medrecent p{margin:0 0 8px;color:#c3cac5}#medform .chips button{text-align:left;min-width:0}#meddrop{margin-top:10px}
+#logchips{margin-top:10px}
