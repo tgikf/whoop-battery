@@ -11,13 +11,14 @@ const Days = {
 };
 
 const Journal = (() => {
-  const GROUPS = ['Travel', 'Food and drink', 'Medicines and drugs', 'Body', 'Day'];
+  const GROUPS = ['Travel', 'Food and drink', 'Medicines and drugs', 'Body', 'Day', 'Hormonal'];
   const BUILT_IN = [
     ['travel', 'Travelled', 0], ['jetlag', 'Jet lag', 0], ['newbed', 'Different bed', 0],
     ['alcohol', 'Alcohol', 1], ['caffeine', 'Late caffeine', 1], ['latemeal', 'Late meal', 1], ['heavymeal', 'Heavy meal', 1], ['fasting', 'Fasting', 1],
     ['meds', 'Medication', 2], ['supplements', 'Supplements', 2], ['sleepaid', 'Sleep aid', 2], ['cannabis', 'Cannabis', 2], ['nicotine', 'Nicotine', 2], ['drugs', 'Other drugs', 2],
-    ['period', 'Period', 3], ['sick', 'Sick', 3], ['pain', 'Pain', 3], ['workout', 'Hard workout', 3], ['sex', 'Sex', 3],
-    ['bigday', 'Stressful event', 4], ['screens', 'Late screens', 4], ['nap', 'Nap', 4]
+    ['sick', 'Sick', 3], ['pain', 'Pain', 3], ['workout', 'Hard workout', 3], ['sex', 'Sex', 3],
+    ['bigday', 'Stressful event', 4], ['screens', 'Late screens', 4], ['nap', 'Nap', 4],
+    ['period', 'Period', 5], ['cramps', 'Cramps', 5], ['hotflush', 'Hot flushes', 5], ['nightsweats', 'Night sweats', 5], ['spotting', 'Spotting', 5], ['bloating', 'Bloating', 5], ['tender', 'Tender breasts', 5], ['moodswings', 'Mood swings', 5]
   ].map(([id, name, group]) => ({id, name, group}));
   const SCALES = {
     feel: ['How did last night’s sleep feel?', 'Awful', 'Great'],
