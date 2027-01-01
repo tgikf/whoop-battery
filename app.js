@@ -367,9 +367,36 @@ function disconnect() {
   device?.gatt.disconnect();
 }
 
-$('go').onclick = () => { tries = 0; connect({pick: !device}); };
+$('go').onclick = () => { stay(); tries = 0; connect({pick: !device}); };
 $('all').onclick = () => connect({pick: true, all: true});
 $('off').onclick = disconnect;
+
+/* After 5 minutes without a touch, ask. With no answer in a minute, let go of the strap so it
+   can keep recording and other apps can reach it. A running download is allowed to finish. */
+const IDLE = 5 * 6e4, ANSWER = 6e4;
+let touched = Date.now(), asked = 0;
+function stay(ms = 0) {
+  touched = Date.now() + ms;
+  asked = 0;
+  $('ask').hidden = true;
+}
+for (const n of ['pointerdown', 'keydown', 'scroll'])
+  addEventListener(n, e => { if (Date.now() > touched && !$('ask').contains(e.target)) stay(); }, {passive: true, capture: true});
+$('stay').onclick = () => stay();
+$('hour').onclick = () => stay(HOUR - IDLE);
+$('leave').onclick = () => { stay(); disconnect(); };
+setInterval(() => {
+  const now = Date.now();
+  if (!link() && !want) { $('ask').hidden = true; asked = 0; return; }
+  if (syncing) { if (asked) stay(); else touched = Math.max(touched, now - IDLE + 1e4); return; }
+  if (now - touched < IDLE) return;
+  if (!asked) { asked = now; $('ask').hidden = false; }
+  const left = Math.ceil((asked + ANSWER - now) / 1000);
+  if (left > 0) { $('asktime').textContent = 'Disconnecting in ' + left + ' seconds so your strap can keep recording.'; return; }
+  stay();
+  disconnect();
+  say('Disconnected after 5 minutes without a touch.');
+}, 1000);
 
 // While connected: refresh the battery, and fetch what the strap has stored since.
 setInterval(() => {

@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101312"><title>WHOOP battery</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head><body>
 <header>
 <div id="cell"><div id="fill"></div><div id="pct">–</div></div>
@@ -59,6 +59,8 @@
 <section><h2>With and without</h2><p class="dim">Compares logged days from the last 90 days. A link is not proof of a cause.</p><ul id="links" class="list"></ul><p id="thin" class="dim"></p></section>
 </main>
 
+<div id="ask" role="alertdialog" aria-labelledby="askq" aria-describedby="asktime" hidden><b id="askq">Still using your WHOOP?</b><p id="asktime"></p>
+<button id="stay" class="wide">Stay connected</button><div class="row"><button id="hour" class="quiet">Keep for 1 hour</button><button id="leave" class="quiet">Disconnect</button></div></div>
 <nav><button id="tab-now" aria-current="page">Now</button><button id="tab-journal">Journal</button><button id="tab-patterns">Patterns</button></nav>
-<script src="sleep.js?v=6"></script><script src="app.js?v=6"></script><script src="journal.js?v=6"></script>
+<script src="sleep.js?v=7"></script><script src="app.js?v=7"></script><script src="journal.js?v=7"></script>
 </body></html>
