@@ -27,6 +27,10 @@ h2{font-size:19px;margin:0}
 .nums{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0;gap:10px}
 .nums dt{color:#c3cac5;font-size:15px}.nums dd{margin:0;font-size:28px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums}
 #hrmsg{margin:10px 0 0;color:#c3cac5;font-size:16px}#hr{width:100%}
+#stages{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}#stages dt{color:#c3cac5;font-size:15px}#stages dd{margin:0;font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+#stages i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+#asleep{font-size:34px;font-weight:700;margin:6px 0 0;line-height:1.15}#smsg{margin:12px 0;color:#c3cac5;font-size:16px}
+#old{display:grid;gap:10px;margin-bottom:10px}#old button,#sync{width:100%}.danger{background:#5a2825;color:#fff}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:6px 0;border-bottom:1px solid #2f3835}td+td{text-align:right}
 button{min-height:56px;border:0;border-radius:18px;font:600 18px system-ui,sans-serif;background:#f3f5f2;color:#101312;cursor:pointer}
 button:disabled{opacity:.5}
@@ -47,25 +51,34 @@ ul{margin:0;padding-left:20px}li{margin-bottom:8px}
 <p class="read" id="bread"></p><div class="chart" id="bchart" tabindex="0" role="img"></div>
 </section>
 <section>
+<div class="head"><h2>Sleep</h2><div class="seg" id="nav" hidden><button id="prev" aria-label="Previous night">Earlier</button><button id="next" aria-label="Next night">Later</button></div></div>
+<div id="night" hidden><p id="asleep"></p><p class="read" id="sread"></p>
+<div class="chart" id="schart" role="img" style="height:150px"></div><dl id="stages"></dl></div>
+<p id="smsg" role="status"></p>
+<div id="old" hidden><button id="oldall" class="quiet">Download everything</button><button id="oldskip" class="danger">Delete old data and start fresh</button></div>
+<button id="sync" class="quiet">Sync sleep</button>
+</section>
+<section>
 <div class="head"><h2>Heart rate</h2><div class="seg" id="hseg"></div></div>
 <dl class="nums"><div><dt>Now</dt><dd id="bpm">–</dd></div><div><dt>HRV, 1 min</dt><dd id="hrv">–</dd></div><div><dt>24 h range</dt><dd id="range">–</dd></div></dl>
 <p class="read" id="hread"></p><div class="chart" id="hchart" tabindex="0" role="img"></div>
-<p id="hrmsg" role="status">Records while this page is open. Live heart rate uses more strap battery.</p>
+<p id="hrmsg" role="status">Records while this page is open. Live heart rate uses more strap battery, so avoid leaving it on overnight.</p>
 <button id="hr" class="quiet" style="margin-top:14px">Start live heart rate</button>
 </section>
 <details id="saved"><summary>Saved readings</summary><table><tbody id="rows"></tbody></table>
-<p>History is kept only in this browser.</p><button id="clear" class="quiet" style="width:100%">Clear history</button></details>
+<p>History is kept only in this browser. Sleep stages use rules from <a href="https://github.com/adidshaft/atria" style="color:inherit">Atria</a> (MIT).</p><button id="clear" class="quiet" style="width:100%">Clear history</button></details>
 <details><summary>WHOOP not showing up?</summary><ul>
 <li>Your WHOOP may be hidden while it is connected to the WHOOP app. Force-stop the app, or turn off Bluetooth on any other phone it is paired with.</li>
 <li>Turn on Heart Rate Broadcast in the WHOOP app's device settings, then try again.</li>
 <li>Check that Bluetooth is on and the browser is allowed to use nearby devices.</li>
 </ul></details>
-</main><script>
+</main><script src="sleep.js?v=4"></script><script>
 {
 const $ = id => document.getElementById(id);
 // WHOOP's own services (4.0, then 5.0), used only to recognise the strap in the picker.
 const WHOOP = ['61080001-8d6d-82b8-614a-1c8cb0f8dcc6', 'fd4b0001-cce1-4033-93ce-002d5875f58a'];
 const HOUR = 36e5, DAY = 24 * HOUR;
+let syncing = false, endSync; // endSync: ends a running sync with a reason
 let device, busy = false, wantHr = false, hrChar, hrTimer, live = [], beats = [];
 
 const say = text => { $('status').textContent = text; };
@@ -132,8 +145,9 @@ function estimate() {
 function lost() {
   stopHr(wantHr ? 'Heart rate paused. It resumes when you reconnect.' : undefined);
   const last = bat.at(-1);
-  paint(last?.[1], true);
+  paint(last?.[1], !last || Date.now() - last[0] > 18e5);
   buttons();
+  endSync?.('lost');
   if (!busy) say(last ? 'Not connected. Last reading ' + span(Date.now() - last[0]) + ' ago.' : 'Not connected.');
 }
 
@@ -142,7 +156,9 @@ function buttons() {
   $('go').textContent = on ? 'Refresh' : device ? 'Reconnect' : 'Connect';
   $('off').hidden = !on;
   $('all').hidden = on || !navigator.bluetooth;
-  $('go').disabled = $('all').disabled = $('hr').disabled = busy;
+  $('go').disabled = $('all').disabled = $('hr').disabled = busy || syncing;
+  $('sync').disabled = busy;
+  $('sync').textContent = syncing ? 'Stop sync' : 'Sync sleep';
   $('hr').textContent = wantHr ? 'Stop live heart rate' : 'Start live heart rate';
 }
 
@@ -373,14 +389,14 @@ function adopt(chosen) {
 }
 
 async function run({pick, all, limit = 20000} = {}) {
-  if (busy) return;
+  if (busy || syncing) return;
   busy = true;
   buttons();
   let error;
   try {
     if (pick) {
       say('Choose your WHOOP from the list.');
-      const options = {optionalServices: ['battery_service', 'heart_rate']};
+      const options = {optionalServices: ['battery_service', 'heart_rate', WHOOP[0]]};
       if (all) options.acceptAllDevices = true;
       else options.filters = [{namePrefix: 'WHOOP'}, {namePrefix: 'Whoop'}, ...WHOOP.map(id => ({services: [id]}))];
       adopt(await navigator.bluetooth.requestDevice(options));
@@ -396,6 +412,7 @@ async function run({pick, all, limit = 20000} = {}) {
   if (!device?.gatt.connected) lost();
   buttons();
   if (error) say(error);
+  else idle();
   return !error;
 }
 
@@ -426,7 +443,8 @@ $('clear').onclick = () => {
   sure = 0;
   $('clear').textContent = 'Clear history';
   const level = device?.gatt.connected ? bat.at(-1)?.[1] : undefined;
-  bat = []; hr = []; live = [];
+  bat = []; hr = []; live = []; nights = [];
+  save('whoop.sleep', nights); Sleep.store.clear().catch(() => {}); drawSleep();
   save('whoop.battery', bat); save('whoop.hr', hr);
   if (device?.gatt.connected) paint(level, false); else lost();
   drawHr();
@@ -437,6 +455,240 @@ document.addEventListener('visibilitychange', () => {
   else if (device?.gatt.connected) run();
   else if (bat.length) lost();
 });
+
+/* Let go of the strap after a minute. A connected strap that is not being read can
+   discard the history that sleep needs, and idle connections cost battery. */
+let idleTimer;
+function idle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (!device?.gatt.connected) return;
+    if (wantHr || syncing || busy) return idle();
+    device.gatt.disconnect();
+    say('Updated at ' + clock(bat.at(-1)?.[0] ?? Date.now()) + '. Disconnected so your strap keeps recording.');
+  }, 6e4);
+}
+
+/* Sleep: download the strap's stored seconds, then stage them on this phone. */
+const STAGES = {awake: ['Awake', '#d9892b'], rem: ['REM', '#1fa389'], light: ['Light', '#6b98f2'], deep: ['Deep', '#7a4fd0']};
+let nights = [], shown = 0;
+try { nights = JSON.parse(localStorage.getItem('whoop.sleep')) || []; } catch {}
+if (!Array.isArray(nights)) nights = [];
+shown = nights.length - 1;
+
+const wait = ms => new Promise(ok => setTimeout(ok, ms));
+const hm = s => { const m = Math.round(s / 60); return (m >= 60 ? Math.floor(m / 60) + ' h ' : '') + m % 60 + ' m'; };
+const sleepSay = text => { $('smsg').textContent = text; };
+
+function drawSleep() {
+  const n = nights[shown];
+  $('night').hidden = !n;
+  $('nav').hidden = nights.length < 2;
+  $('prev').disabled = shown <= 0;
+  $('next').disabled = shown >= nights.length - 1;
+  if (!n) { sleepSay('Wear your strap overnight, then sync in the morning. Your phone works out the stages.'); return; }
+  const asleep = n.total.rem + n.total.light + n.total.deep;
+  $('asleep').textContent = hm(asleep) + ' asleep';
+  $('sread').textContent = stamp(n.start * 1e3) + ' to ' + clock(n.end * 1e3);
+  const box = $('schart'), W = box.clientWidth, H = box.clientHeight, left = 52, row = (H - 24) / 4;
+  const x = t => left + (t - n.start) / (n.end - n.start) * (W - left), keys = Object.keys(STAGES);
+  box.innerHTML = W < 100 ? '' : `<svg width="${W}" height="${H}" aria-hidden="true">` +
+    keys.map((k, i) => `<line x1="${left}" x2="${W}" y1="${(i + .5) * row}" y2="${(i + .5) * row}" stroke="#2f3835"/><text x="0" y="${(i + .5) * row + 4}">${STAGES[k][0]}</text>`).join('') +
+    n.segments.map(([a, b, k]) => `<rect x="${x(a)}" y="${keys.indexOf(k) * row + 5}" width="${Math.max(1, x(b) - x(a))}" height="${row - 10}" rx="1.5" fill="${STAGES[k][1]}"/>`).join('') +
+    `<text x="${left}" y="${H - 4}">${clock(n.start * 1e3)}</text><text x="${W}" y="${H - 4}" text-anchor="end">${clock(n.end * 1e3)}</text></svg>`;
+  box.setAttribute('aria-label', 'Sleep stages: ' + keys.map(k => STAGES[k][0] + ' ' + hm(n.total[k])).join(', '));
+  $('stages').innerHTML = keys.map(k => `<div><dt><i style="background:${STAGES[k][1]}"></i>${STAGES[k][0]}</dt><dd>${hm(n.total[k])}</dd></div>`).join('');
+  if (!syncing) sleepSay('Lowest steady heart rate ' + n.resting + ' bpm' + (n.hrv ? ', HRV about ' + n.hrv + ' ms' : '') +
+    '. Stages are estimates from heart rate and movement, not WHOOP’s results.');
+}
+$('prev').onclick = () => { shown--; drawSleep(); };
+$('next').onclick = () => { shown++; drawSleep(); };
+new ResizeObserver(() => drawSleep()).observe($('schart'));
+
+async function restage(firstNew) {
+  let from = firstNew - 16 * 3600;
+  const cut = nights.find(n => n.start < from && n.end > from);
+  if (cut) from = cut.start - 3600;
+  // A batch is keyed by its first second, so look slightly earlier.
+  const rows = (await Sleep.store.load(from - 3600)).filter(r => r.t >= from);
+  nights = nights.filter(n => n.end <= from).concat(Sleep.analyse(rows)).slice(-60);
+  shown = nights.length - 1;
+  save('whoop.sleep', nights);
+  Sleep.store.prune(Date.now() / 1e3 - 14 * 86400).catch(() => {});
+}
+
+// Opens WHOOP's own service and returns helpers for talking to it.
+async function openStrap() {
+  const service = await device.gatt.getPrimaryService(WHOOP[0]);
+  const ch = n => service.getCharacteristic(WHOOP[0].replace('61080001', '6108000' + n));
+  const tx = await ch(2), inputs = [await ch(3), await ch(5)], waiting = new Map();
+  let seq = 0, onData = () => {}, writes = Promise.resolve();
+  const handlers = inputs.map(() => {
+    const read = Sleep.reader(p => {
+      if (p[0] === 0x24) waiting.get(p[2])?.(p); else onData(p);
+    });
+    return e => { const v = e.target.value; read(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); };
+  });
+  for (let i = 0; i < inputs.length; i++) {
+    inputs[i].addEventListener('characteristicvaluechanged', handlers[i]);
+    await inputs[i].startNotifications();
+  }
+  const send = (op, body) => {
+    const bytes = Sleep.command(++seq, op, body);
+    const go = () => tx.writeValueWithResponse ? tx.writeValueWithResponse(bytes) : tx.writeValue(bytes);
+    return writes = writes.catch(() => {}).then(go);
+  };
+  return {
+    send,
+    listen: fn => { onData = fn; },
+    async ask(op, body) {
+      const reply = new Promise(ok => waiting.set(op, ok));
+      try { await send(op, body); return await timeout(reply, 6000); } finally { waiting.delete(op); }
+    },
+    close() {
+      inputs.forEach((c, i) => {
+        c.removeEventListener('characteristicvaluechanged', handlers[i]);
+        if (device?.gatt.connected) c.stopNotifications().catch(() => {});
+      });
+    }
+  };
+}
+
+// Pages waiting on the strap. A page is about 10 seconds of data.
+async function backlog(strap) {
+  const p = await strap.ask(0x22, [0]), v = new DataView(p.buffer);
+  if (p.length < 66) throw new Error('unexpected range reply');
+  const pages = v.getUint32(14, true) - v.getUint32(18, true);
+  return {seconds: (pages < 0 ? pages + 131072 : pages) * 10, clock: v.getUint32(62, true)};
+}
+
+// Resolves 'done', 'stopped', 'lost', 'stalled' or 'format'.
+async function download(strap, strapNow) {
+  const now = Math.round(Date.now() / 1e3), shift = Math.abs(now - strapNow) > 60 ? now - strapNow : 0;
+  const began = Date.now();
+  let batch = [], first, newest = 0, known = 0, unknown = 0, moved = Date.now(), retries = 0, over = false, chain = Promise.resolve();
+  const finished = new Promise(ok => { endSync = why => { over = true; ok(why); }; });
+  const keep = async () => {
+    const rows = batch;
+    batch = [];
+    if (rows.length) { await Sleep.store.save(rows); first = Math.min(first ?? Infinity, rows[0].t); }
+  };
+  strap.listen(p => {
+    if (over) return;
+    if (p[0] === 0x2F) {
+      moved = Date.now(); retries = 0;
+      const row = Sleep.decodeRow(p);
+      if (!row) { if (p[1] !== 25) unknown++; return; } // 25: optical bursts, not needed
+      known++;
+      const reached = row.t >= strapNow - 2;
+      row.t += shift;
+      batch.push(row);
+      newest = row.t;
+      if (known % 20 === 0) {
+        const speed = known / ((Date.now() - began) / 1e3);
+        sleepSay('Downloaded up to ' + stamp(newest * 1e3) + '. About ' + span(Math.max(6e4, (now - newest) / speed * 1e3)) + ' left. Keep this page open and the screen on.');
+      }
+      if (reached) { over = true; chain = chain.then(keep).then(() => endSync('done'), () => endSync('storage')); }
+    } else if (p[0] === 0x31 && p[2] === 2 && p.length >= 21) {
+      moved = Date.now();
+      // Confirming lets the strap forget this batch, so only after it is safely stored,
+      // and never when the records are in a format this page cannot read.
+      if (unknown && !known) { endSync('format'); return; }
+      const token = p.slice(13, 21);
+      chain = chain.then(async () => {
+        try { await keep(); } catch { endSync('storage'); return; }
+        if (!over) await strap.send(0x17, [1, ...token]);
+      }).catch(() => endSync('lost'));
+    } else if (p[0] === 0x31 && p[2] === 3) {
+      chain = chain.then(keep).then(() => endSync('done'), () => endSync('storage'));
+    }
+  });
+  const dog = setInterval(async () => {
+    if (over || Date.now() - moved < 12000) return;
+    if (retries++ >= 3) { endSync('stalled'); return; }
+    moved = Date.now();
+    await chain;
+    batch = []; // the strap resends anything not confirmed
+    try { await strap.send(0x14, [0]); await wait(1000); if (!over) await strap.send(0x16, [0]); } catch { endSync('lost'); }
+  }, 3000);
+  strap.send(0x16, [0]).catch(() => endSync('lost'));
+  const why = await finished;
+  clearInterval(dog);
+  await chain.catch(() => {});
+  if (why !== 'done') await keep().catch(() => {});
+  if (device?.gatt.connected) await strap.send(0x14, [0]).catch(() => {});
+  return {why, first, newest, known};
+}
+
+let choose;
+async function syncSleep() {
+  wantHr = false;
+  stopHr(hrChar ? 'Heart rate stopped for the sleep sync.' : undefined);
+  if (!device?.gatt.connected && !await run({pick: !device})) { sleepSay('Connect to your WHOOP first, then sync.'); return; }
+  syncing = true;
+  buttons();
+  let strap, lock, message;
+  try {
+    sleepSay('Checking what is stored on your strap…');
+    strap = await timeout(openStrap(), 20000);
+    let stored = await backlog(strap);
+    if (stored.seconds > 16 * 3600) {
+      sleepSay('Your strap may hold about ' + span(stored.seconds * 1e3) + ' of data. It sends the oldest first, so downloading everything could take ' +
+        span(stored.seconds / 15 * 1e3) + '. Or delete it and start fresh tonight. Deleting cannot be undone.');
+      $('old').hidden = false;
+      const pick = await new Promise(ok => { choose = ok; endSync = ok; });
+      $('old').hidden = true;
+      if (pick === 'fresh') {
+        await strap.ask(0x19, [254, 254, 254, 254, 254, 254, 254, 254, 0]);
+        await wait(1500);
+        stored = await backlog(strap);
+        message = stored.seconds < 600
+          ? 'Old data deleted. Wear your strap tonight with this page closed, then sync in the morning.'
+          : 'Your strap did not delete the old data. Nothing else was changed.';
+        return;
+      }
+      if (pick !== 'all') { message = pick === 'lost' ? 'Your strap disconnected. Nothing was deleted.' : 'Sync stopped. Nothing was deleted.'; return; }
+    }
+    lock = await navigator.wakeLock?.request('screen').catch(() => {});
+    sleepSay('Downloading…');
+    const result = await download(strap, stored.clock);
+    if (result.first) { sleepSay('Working out sleep stages…'); await wait(50); await restage(result.first); }
+    const upTo = result.newest ? ' Saved up to ' + stamp(result.newest * 1e3) + '. Sync again to carry on.' : '';
+    message = {
+      done: result.known ? (nights.length ? '' : 'Synced, but no sleep of 2 hours or more was found yet.') : 'Nothing new on your strap.',
+      stopped: 'Sync stopped.' + upTo, lost: 'Your strap disconnected.' + upTo, stalled: 'Your strap stopped sending.' + upTo,
+      storage: 'This browser could not save the data, so the strap was not told to clear it. Free up space and try again.',
+      format: 'Your strap stores data in a format this page cannot read. Nothing was deleted.'
+    }[result.why];
+  } catch (e) {
+    message = e.name === 'SecurityError' ? 'This page needs permission for sleep data. Reload it, tap Connect and pick your WHOOP again.'
+      : 'Sleep sync did not work: ' + (e.name === 'TimeoutError' ? 'the strap did not answer' : e.message) + '. Close the WHOOP app and try again.';
+  } finally {
+    strap?.close();
+    lock?.release().catch(() => {});
+    syncing = false;
+    endSync = choose = undefined;
+    $('old').hidden = true;
+    drawSleep();
+    if (message) sleepSay(message);
+    buttons();
+    if (device?.gatt.connected) {
+      await wait(300);
+      device.gatt.disconnect();
+      say('Disconnected so your strap keeps recording.');
+    }
+  }
+}
+$('sync').onclick = () => syncing ? endSync?.('stopped') : syncSleep();
+$('oldall').onclick = () => choose?.('all');
+let certain = 0;
+$('oldskip').onclick = () => {
+  if (Date.now() - certain < 5000) { certain = 0; $('oldskip').textContent = 'Delete old data and start fresh'; choose?.('fresh'); return; }
+  certain = Date.now();
+  $('oldskip').textContent = 'Tap again to delete permanently';
+  setTimeout(() => { $('oldskip').textContent = 'Delete old data and start fresh'; }, 5000);
+};
+drawSleep();
 
 // Show the last known level at once, then reconnect by itself where the browser allows it.
 if (bat.length) lost(); else paint(undefined, false);
@@ -456,7 +708,7 @@ buttons();
 })();
 
 if (!navigator.bluetooth) {
-  $('go').hidden = $('all').hidden = $('hr').hidden = true;
+  $('go').hidden = $('all').hidden = $('hr').hidden = $('sync').hidden = true;
   say(!isSecureContext ? 'Bluetooth needs a secure page. Open this site over https.'
     : /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)
     ? 'iPhone browsers such as Safari and Chrome cannot use Bluetooth. Open this page in the Bluefy app instead.'
