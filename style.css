@@ -63,3 +63,15 @@ nav [aria-current=page]{color:#f3f5f2;box-shadow:inset 0 3px #f3f5f2}
 #addmed{margin-bottom:10px;font-size:16px}#medform label{display:block;margin:14px 0 6px;color:#c3cac5}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two div{min-width:0}#medtime{appearance:none;min-width:0}
 #medmsg{min-height:1.5em;margin:8px 0;color:#ffb4a8}#medrecent p{margin:0 0 8px;color:#c3cac5}#medform .chips button{text-align:left;min-width:0}#meddrop{margin-top:10px}
 #logchips{margin-top:10px}
+#cday{font-size:32px;font-weight:700;line-height:1.15}#cnext{font-size:19px;margin:6px 0 2px}#cstart{margin-top:14px}
+#cgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:12px 0}#cgrid span{text-align:center;color:#aab3ae;font-size:14px}
+#cgrid button{position:relative;min-height:48px;padding:0 0 8px;border-radius:12px;background:#1a1f1d;color:#f3f5f2;font-size:16px;font-weight:500;border:2px solid transparent}
+#cgrid .later{color:#aab3ae}#cgrid .period{background:#b23a57}#cgrid .soon{border:2px dashed #ee93a8}#cgrid .today{font-weight:800;text-decoration:underline;text-underline-offset:3px}
+#cgrid [aria-pressed=true]{box-shadow:0 0 0 2px #101312,0 0 0 4px #f3f5f2}
+#cgrid .med:after{content:"";position:absolute;left:25%;right:25%;bottom:6px;height:5px;border-radius:3px;background:#a9c4ff}
+#ckey{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:#c3cac5;font-size:15px;margin-bottom:12px}#ckey i{width:18px;height:18px;border-radius:6px;box-sizing:border-box}#ckey i+i{margin-left:0}.k-soon,.k-med{margin-left:10px}
+.k-period{background:#b23a57}.k-soon{border:2px dashed #ee93a8}#ckey .k-med{height:5px;background:#a9c4ff}
+#cpick h3{margin-bottom:8px}#cpick .row{margin-top:12px}#cpick ul{margin-top:10px}#cmsg{min-height:1.5em;color:#c3cac5;font-size:15px}
+#cpast label,#calendar details label{display:block;margin:8px 0 6px}#cpast input{appearance:none;min-width:0}#cpast button{margin-top:12px}
+nav button{padding:0 4px}
+#calendar details+.dim{margin-top:14px}

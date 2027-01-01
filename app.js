@@ -633,6 +633,7 @@ function twice(id, text, sure, act) {
 }
 twice('oldskip', 'Delete old data and start fresh', 'Tap again to delete permanently', () => syncSleep('fresh'));
 twice('clear', 'Delete everything saved', 'Tap again to delete, including your journal', async () => {
+  try { localStorage.removeItem('whoop.cycle'); } catch {}
   if (syncing) { $('kept').textContent = 'Pause the sync first.'; return; }
   hr = []; live = []; nights = []; bat = null; pendingFrom = Infinity;
   save('whoop.bat', bat);

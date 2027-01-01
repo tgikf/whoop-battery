@@ -53,13 +53,14 @@ const Journal = (() => {
     draw();
   }
 
-  function change(edit) {
-    const r = days.get(day) || {day, items: {}};
+  const tell = text => { $('jmsg').textContent = $('cmsg').textContent = text; };
+  function change(edit, key = day) {
+    const r = days.get(key) || {day: key, items: {}};
     edit(r);
     const gone = empty(r);
-    if (gone) days.delete(day); else days.set(day, r);
-    (gone ? Sleep.store.remove('journal', day) : Sleep.store.put('journal', [r]))
-      .then(() => { $('jmsg').textContent = 'Saved.'; }, () => { $('jmsg').textContent = 'Not saved. This browser refused to store it.'; });
+    if (gone) days.delete(key); else days.set(key, r);
+    (gone ? Sleep.store.remove('journal', key) : Sleep.store.put('journal', [r]))
+      .then(() => tell('Saved.'), () => tell('Not saved. This browser refused to store it.'));
   }
 
   function draw() {
@@ -88,11 +89,12 @@ const Journal = (() => {
   }
 
   /* One form for both ways in: "Log something now" always writes to today, "Add medication" to the day on screen. */
-  let editing = null, back = 0, recent = [];
+  let editing = null, back = 0, recent = [], from = 'journal';
   const now = () => new Date().toTimeString().slice(0, 5);
   function fill(m) { for (const k of ['name', 'brand', 'dose']) $('med' + k).value = m[k] || ''; }
   function form(quick, m) {
     back = scrollY;
+    from = $('calendar').hidden ? 'journal' : 'calendar';
     if (quick) { opened = Days.today(); day = opened; draw(); }
     editing = m?.id || null;
     fill(m || {});
@@ -112,14 +114,15 @@ const Journal = (() => {
     $('medrecent').innerHTML = '<p>Used before</p><div class="chips">' + recent.map((x, i) =>
       `<button type="button" data-recent="${i}">${esc([x.name, x.brand && '(' + x.brand + ')', x.dose].filter(Boolean).join(' '))}</button>`).join('') + '</div>';
     $('logchips').innerHTML = trackers().filter(t => t.id !== 'meds').map(t => `<button data-now="${esc(t.id)}">${esc(t.name)}</button>`).join('');
-    $('journal').hidden = true;
+    $(from).hidden = true;
     $('log').hidden = false;
     scrollTo(0, 0);
   }
   function shut() {
     $('log').hidden = true;
-    $('journal').hidden = false;
+    $(from).hidden = false;
     draw();
+    if (from === 'calendar') Calendar.draw();
     scrollTo(0, back);
   }
   $('lognow').onclick = () => form(true);
@@ -225,7 +228,14 @@ const Journal = (() => {
     } catch { $('backupmsg').textContent = 'That is not a complete backup. Nothing was changed.'; }
   };
 
-  return {load, open: () => { if ($('log').hidden) open(); }, shut: () => { if (!$('log').hidden) shut(); }, days: () => days, kinds, events, empty};
+  // Days a medicine was taken: dosed entries, plus the medicine trackers tapped without a dose.
+  function medicines(r) {
+    const out = (r?.meds || []).map(m => ({key: medKey(m.name), name: m.name, text: medText(m)}));
+    for (const t of trackers()) if (r && t.id in r.items && (['meds', 'supplements', 'sleepaid'].includes(t.id) || own.includes(t) && t.group === MEDS)) out.push({key: t.id, name: t.name, text: r.items[t.id]});
+    return out;
+  }
+
+  return {change, medicines, show: k => { day = k; }, add: k => { day = k; form(false); }, load, open: () => { if ($('log').hidden) open(); }, shut: () => { if (!$('log').hidden) shut(); }, days: () => days, kinds, events, empty};
 })();
 
 const Patterns = (() => {
@@ -387,14 +397,15 @@ const Patterns = (() => {
 /* Tabs */
 function tab(name) {
   Journal.shut();
-  for (const t of ['now', 'journal', 'patterns']) {
+  for (const t of ['now', 'journal', 'calendar', 'patterns']) {
     $(t).hidden = t !== name;
     $('tab-' + t).setAttribute('aria-current', t === name ? 'page' : 'false');
   }
   scrollTo(0, 0);
   if (name === 'journal') Journal.open();
+  if (name === 'calendar') Calendar.open();
   if (name === 'patterns') Patterns.draw();
 }
-for (const t of ['now', 'journal', 'patterns']) $('tab-' + t).onclick = () => tab(t);
+for (const t of ['now', 'journal', 'calendar', 'patterns']) $('tab-' + t).onclick = () => tab(t);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('journal').hidden) Journal.open(); });
 Journal.load().then(App.start).then(Patterns.draw);
