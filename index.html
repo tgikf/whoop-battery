@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101312"><title>WHOOP battery</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:#101312;color:#f3f5f2;color-scheme:dark;font:17px/1.5 system-ui,sans-serif}
+main{min-height:100%;max-width:440px;margin:auto;display:flex;flex-direction:column;gap:20px;
+ padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:20px;margin:0}
+#cell{position:relative;flex:1;min-height:260px;border-radius:36px;background:#222826;overflow:hidden;display:grid;place-items:center}
+#fill{position:absolute;inset:auto 0 0;height:0;background:var(--c,#2c7a58);transition:height .7s,background .3s}
+#pct{position:relative;font-size:clamp(88px,30vw,136px);font-weight:700;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.stale #fill{opacity:.45}
+#status{margin:0;min-height:3em}
+button{min-height:56px;border:0;border-radius:18px;font:600 18px system-ui,sans-serif;background:#f3f5f2;color:#101312;cursor:pointer}
+button:disabled{opacity:.5}
+button:focus-visible,summary:focus-visible{outline:3px solid #7fd6ae;outline-offset:3px}
+#all{background:none;color:#f3f5f2;min-height:44px;font-size:16px;text-decoration:underline}
+details{color:#c3cac5;font-size:16px}summary{min-height:44px;cursor:pointer;align-content:center}
+ul{margin:0;padding-left:20px}li{margin-bottom:8px}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){#fill{transition:none}}
+</style></head><body><main>
+<h1 id="name">WHOOP battery</h1>
+<div id="cell"><div id="fill"></div><div id="pct">–</div></div>
+<p id="status" role="status">Keep your WHOOP close, then tap Connect.</p>
+<button id="go">Connect</button>
+<button id="all">Can't see it? Show all devices</button>
+<details><summary>WHOOP not showing up?</summary><ul>
+<li>Your WHOOP may be hidden while it is connected to the WHOOP app. Force-stop the app, or turn off Bluetooth on any other phone it is paired with.</li>
+<li>Turn on Heart Rate Broadcast in the WHOOP app's device settings, then try again.</li>
+<li>Check that Bluetooth is on and the browser is allowed to use nearby devices.</li>
+</ul></details>
+</main><script>
+{
+const $ = id => document.getElementById(id);
+// WHOOP's own services (4.0, then 5.0), used only to recognise the strap in the picker.
+const WHOOP = ['61080001-8d6d-82b8-614a-1c8cb0f8dcc6', 'fd4b0001-cce1-4033-93ce-002d5875f58a'];
+let device, level, readAt, busy = false;
+
+const say = text => { $('status').textContent = text; };
+
+function show(value) {
+  level = value.getUint8(0);
+  readAt = new Date();
+  $('pct').textContent = level + '%';
+  $('fill').style.height = level + '%';
+  $('fill').style.setProperty('--c', level <= 15 ? '#b83a34' : level <= 30 ? '#94681a' : '#2c7a58');
+  $('cell').classList.remove('stale');
+  say('Connected. Updated at ' + readAt.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '.');
+}
+
+function lost() {
+  $('cell').classList.add('stale');
+  $('go').textContent = 'Reconnect';
+  if (!busy) say(readAt
+    ? 'Disconnected. Last reading was at ' + readAt.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '.'
+    : 'Disconnected.');
+}
+
+const onChange = e => show(e.target.value);
+
+function timeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((_, no) => {
+    t = setTimeout(() => no(new DOMException('Timed out', 'TimeoutError')), ms);
+  })]).finally(() => clearTimeout(t));
+}
+
+async function read() {
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService('battery_service');
+  const battery = await service.getCharacteristic('battery_level');
+  show(await battery.readValue());
+  // Live updates are a bonus: the reading above already succeeded.
+  if (battery.properties.notify) {
+    battery.addEventListener('characteristicvaluechanged', onChange);
+    await battery.startNotifications().catch(() => {});
+  }
+}
+
+function explain(e) {
+  if (e.name === 'NotFoundError') return device?.gatt.connected
+    ? 'Connected, but this device does not share its battery level. Check you picked your WHOOP.'
+    : 'No device selected.';
+  if (e.name === 'SecurityError' || e.name === 'NotAllowedError')
+    return 'Bluetooth access was blocked. Allow it for this site in your browser and try again.';
+  if (e.name === 'TimeoutError') return 'Your WHOOP did not answer. Move it closer, close the WHOOP app and try again.';
+  return 'Could not read the battery. Close the WHOOP app and try again. (' + e.message + ')';
+}
+
+async function run(pick, all) {
+  if (busy) return;
+  busy = true;
+  $('go').disabled = $('all').disabled = true;
+  let error;
+  try {
+    if (pick) {
+      say('Choose your WHOOP from the list.');
+      const options = {optionalServices: ['battery_service']};
+      if (all) options.acceptAllDevices = true;
+      else options.filters = [{namePrefix: 'WHOOP'}, {namePrefix: 'Whoop'}, ...WHOOP.map(id => ({services: [id]}))];
+      const chosen = await navigator.bluetooth.requestDevice(options);
+      if (device) {
+        device.removeEventListener('gattserverdisconnected', lost);
+        device.gatt.disconnect();
+      }
+      if (chosen !== device) {
+        level = readAt = undefined;
+        $('pct').textContent = '–';
+        $('fill').style.height = 0;
+      }
+      device = chosen;
+      device.addEventListener('gattserverdisconnected', lost);
+      $('name').textContent = device.name || 'WHOOP battery';
+    }
+    say('Reading battery…');
+    await timeout(read(), 20000);
+    $('go').textContent = 'Refresh';
+  } catch (e) {
+    error = explain(e);
+    device?.gatt.disconnect();
+  }
+  busy = false;
+  $('go').disabled = $('all').disabled = false;
+  if (error) { if (device) lost(); say(error); }
+  else if (!device.gatt.connected) lost();
+}
+
+$('go').onclick = () => run(!device);
+$('all').onclick = () => run(true, true);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && device?.gatt.connected) run(false);
+});
+
+if (!navigator.bluetooth) {
+  $('go').hidden = $('all').hidden = true;
+  say(!isSecureContext ? 'Bluetooth needs a secure page. Open this site over https.'
+    : /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)
+    ? 'iPhone browsers such as Safari and Chrome cannot use Bluetooth. Open this page in the Bluefy app instead.'
+    : 'This browser cannot use Bluetooth. Open this page in Chrome on Android.');
+}
+}
+</script></body></html>
