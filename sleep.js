@@ -193,14 +193,16 @@ const Sleep = (() => {
   }
 
   /* IndexedDB "whoop". batches: raw strap seconds, one record per download batch.
-     hr: one record per minute, from live heart rate and from the strap's history. */
+     hr: one record per minute, from live heart rate and from the strap's history.
+     nights: staged sleep. journal: one record per local day. trackers: the user's own. */
+  const ALL = ['batches', 'hr', 'nights', 'journal', 'trackers'];
   let opening;
   const open = () => opening ??= new Promise((yes, no) => {
-    const q = indexedDB.open('whoop', 2), fail = e => { opening = undefined; no(e); };
+    const q = indexedDB.open('whoop', 3), fail = e => { opening = undefined; no(e); };
     q.onupgradeneeded = () => {
-      const has = q.result.objectStoreNames;
-      if (!has.contains('batches')) q.result.createObjectStore('batches', {keyPath: 'id'});
-      if (!has.contains('hr')) q.result.createObjectStore('hr', {keyPath: 't'});
+      const keys = {batches: 'id', hr: 't', nights: 'start', journal: 'day', trackers: 'id'};
+      for (const name in keys)
+        if (!q.result.objectStoreNames.contains(name)) q.result.createObjectStore(name, {keyPath: keys[name]});
     };
     q.onsuccess = () => {
       const drop = () => { opening = undefined; };
@@ -233,7 +235,14 @@ const Sleep = (() => {
     saveHr: list => work(['hr'], 'readwrite', s => { merge(s('hr'), list); }),
     loadHr: from => work(['hr'], 'readonly', s => s('hr').getAll(IDBKeyRange.lowerBound(from))),
     countHr: () => work(['hr'], 'readonly', s => s('hr').count()),
-    clear: () => work(['batches', 'hr'], 'readwrite', s => { s('batches').clear(); s('hr').clear(); })
+    all: name => work([name], 'readonly', s => s(name).getAll()),
+    put: (name, list) => work([name], 'readwrite', s => { for (const r of list) s(name).put(r); }),
+    remove: (name, key) => work([name], 'readwrite', s => { s(name).delete(key); }),
+    replaceNights: (from, list) => work(['nights'], 'readwrite', s => {
+      s('nights').delete(IDBKeyRange.lowerBound(from));
+      for (const n of list) s('nights').put(n);
+    }),
+    clear: () => work(ALL, 'readwrite', s => { for (const name of ALL) s(name).clear(); })
   };
 
   return {encode, command, reader, decodeRow, analyse, minutes, store};
